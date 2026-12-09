@@ -12,15 +12,16 @@ Rol nuevo `production_skater` ("Patinador de producción"). Es quien recibe de l
 | Reimprimir la etiqueta, con motivo | `pallets.reprint` |
 | Generar recibos de producción y conciliarlos con SAP | `receipts.request`, `receipts.reconcile` |
 | Ver el tablero de Estibas, el detalle y la trazabilidad | `pallets.view`, `trace.view` |
+| Estación de producción, igual que el operario: cerrar estibas incompletas, leer cajas a mano y anular cajas leídas | `pallets.operate`, `boxes.void` |
 
-No lee cajas, no cierra estibas y no entra a la Estación de producción. La Estación y los demás roles quedan como estaban.
+Cierra estibas con las mismas reglas del operario: solo estibas abiertas con al menos una caja y sin llegar al estándar, con motivo obligatorio de la lista configurable y observación opcional. Queda registrado que la cerró él. Como tiene `pallets.operate`, en Inicio también ve el tablero de la línea del operario.
 
 **Pantalla Patinaje** (se refresca cada 5 s):
 
 - Cuatro contadores: en estibado, por paletizar, por etiquetar y para recibo.
 - **Por paletizar y etiquetar:** las estibas cerradas, con los mismos botones y reglas de la Estación (confirmar paletizado, imprimir, reimprimir con motivo, confirmar etiqueta aplicada). La confirmación por lectura usa el mismo campo de lectura de cajas, así que sirve con PDA, lector o cámara.
 - **Listas para recibo de producción:** las etiquetadas sin recibo, agrupadas por OF, con el botón **Generar recibo**. Abre Recibos de producción con esa OF ya escogida. Allí siguen aplicando todas las reglas del recibo.
-- **En estibado (solo consulta):** las estibas que se están llenando, con su avance.
+- **En estibado:** las estibas que se están llenando, con su avance, y el botón para ir a cerrarlas en la Estación de producción.
 
 Usuario de prueba: `patinador@example.com` (`RoleUsersSeeder`).
 

@@ -24,9 +24,10 @@ use Livewire\Component;
  * Production skater: takes the closed pallets from the line. Sees the
  * pallets still in stacking (only to know what is coming), palletizes the
  * closed ones, prints and confirms their label, and sends the labeled ones
- * to the production receipt. Reads no boxes and closes no pallets: that is
- * the production station. Every action calls the same use cases as the
- * station, which check the permission on the server.
+ * to the production receipt. Reading boxes and closing incomplete pallets
+ * happen in the production station, which the skater also works. Every
+ * action calls the same use cases as the station, which check the
+ * permission on the server.
  */
 new #[Title('Patinaje')] class extends Component {
     public function boot(): void
@@ -296,7 +297,12 @@ new #[Title('Patinaje')] class extends Component {
     </div>
 
     <div>
-        <flux:heading size="lg" level="2" class="mb-3">En estibado (solo consulta)</flux:heading>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <flux:heading size="lg" level="2">En estibado</flux:heading>
+            @can('pallets.operate')
+                <flux:button size="sm" icon="cog-6-tooth" :href="route('production.station')" wire:navigate>Cerrar estibas en la Estación de producción</flux:button>
+            @endcan
+        </div>
         @if ($this->stacking->isEmpty())
             <div class="rounded-xl border border-dashed border-zinc-300 p-6 text-center text-zinc-500 dark:border-zinc-600 dark:text-zinc-400">No hay estibas abiertas en la línea.</div>
         @else

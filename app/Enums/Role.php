@@ -88,9 +88,12 @@ enum Role: string
                 Permission::BoxLabelsPrint,
             ],
             // Takes closed pallets from the line: palletizes, labels them and requests the production receipt.
-            // Watches the pallets in stacking but does not read boxes or close pallets.
+            // Also works the production station like the operator: closes incomplete pallets (same rules,
+            // with a reason) and reads or voids boxes by hand.
             self::ProductionSkater => [
                 Permission::PalletsSkate,
+                Permission::PalletsOperate,
+                Permission::BoxesVoid,
                 Permission::PalletsView,
                 Permission::PalletsPalletize,
                 Permission::PalletsLabel,
