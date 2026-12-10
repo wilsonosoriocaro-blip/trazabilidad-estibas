@@ -38,7 +38,7 @@ class DatalogicDebugService
         $stats['last_remote'] = $remote;
         $this->saveStats($stats);
 
-        Log::channel('single')->debug('datalogic.tcp_chunk', [
+        Log::debug('datalogic.tcp_chunk', [
             'device' => $deviceCode,
             'remote' => $remote,
             'bytes' => $bytesLen,
@@ -112,7 +112,7 @@ class DatalogicDebugService
         $this->saveStats($stats);
 
         // Registro estructurado en log local
-        Log::channel('single')->info('datalogic.scan_debug', [
+        Log::debug('datalogic.scan_debug', [
             'time' => $event['time'],
             'outcome' => $data['outcome'],
             'summary' => $data['summary'],
