@@ -113,14 +113,14 @@ class BoxReaderListen extends Command
     private function pump($stream, BoxReaderSession $session, string $code, string $remote, int $idleMinutes): void
     {
         $debug = app(DatalogicDebugService::class);
-        Heartbeat::record(Heartbeat::reader($code));
+        $this->quietly($code, fn () => Heartbeat::record(Heartbeat::reader($code)));
         $lastData = time();
 
         while (! $this->stopping) {
             $read = [$stream];
             $write = $except = null;
             $ready = @stream_select($read, $write, $except, self::WAIT_SECONDS);
-            Heartbeat::record(Heartbeat::reader($code));
+            $this->quietly($code, fn () => Heartbeat::record(Heartbeat::reader($code)));
 
             if ($ready === false || $ready === 0) {
                 // A TCP connection can die without notice (cable, switch): reconnecting is harmless.
@@ -140,7 +140,7 @@ class BoxReaderListen extends Command
                 return;
             }
 
-            $debug->recordTcpChunk($code, $remote, $chunk);
+            $this->quietly($code, fn () => $debug->recordTcpChunk($code, $remote, $chunk));
 
             foreach ($session->feed($chunk) as $box) {
                 $time = date('H:i:s');
@@ -150,6 +150,19 @@ class BoxReaderListen extends Command
                     $this->line("[{$time}] ".($box->outcome === BoxReadOutcome::Counted ? 'Contada: ' : 'Repetida: ').$box->message);
                 }
             }
+        }
+    }
+
+    /**
+     * The heartbeat and the live debug log live in the cache. Losing them for a
+     * moment must not stop the reader nor drop the chunk that was just read.
+     */
+    private function quietly(string $code, \Closure $write): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            Log::warning('Lector fijo: no se pudo escribir en la caché', ['device' => $code, 'error' => mb_substr($e->getMessage(), 0, 200)]);
         }
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Pallets\Readers;
 
+use App\Domain\BoxLabels\BoxQr;
 use App\Domain\Pallets\Actions\RegisterManualBoxScan;
 use App\Domain\Pallets\Exceptions\BoxAlreadyRead;
 use App\Domain\Pallets\Exceptions\PalletRuleViolation;
@@ -124,8 +125,8 @@ class BoxReaderSession
                     "Socket TCP: Recibido paquete desde {$this->reader->code} (".strlen($text).' caracteres)',
                     'Parser: Token de caja TRZB validado y extraído correctamente',
                     "Base de datos: Etiqueta {$scan->boxCode} localizada en tabla 'box_labels' (Lote: {$scan->lotCode})",
-                    "Orden de Fabricación: Orden #{$scan->orderRef} verificada como Liberada en SAP y activa",
-                    "Ítem / Producto: Producto {$scan->itemCode} coincide con la formulación de la Orden ({$scan->itemDescription})",
+                    "Orden de Fabricación: Orden #{$scan->orderRef} liberada y abierta según la última sincronización con SAP (no se consulta a SAP en cada caja)",
+                    "Ítem / Producto: El producto de la orden, {$scan->itemCode} ({$scan->itemDescription}), es el impreso en la etiqueta",
                     "Control de Duplicados: Verificado en 'pallet_scan_events' que la caja no había sido leída",
                     'Ruteo de Estiba: Caja asignada a la estiba '.($scan->result->palletCode ?? 'N/A')." (Avance: {$scan->result->boxesCount} de {$scan->result->standard} cajas)",
                     'Trazabilidad: Registrado evento PalletScanEvent y auditoría TraceEvent en PostgreSQL',
@@ -141,10 +142,10 @@ class BoxReaderSession
                     $actionsNotDone[] = "Cierre de Estiba: La estiba {$scan->result->palletCode} NO se cerró aún (faltan {$remaining} cajas para completar el estándar)";
                 }
                 $actionsNotDone[] = 'Socket TCP Saliente: No se enviaron bytes al lector Datalogic (protocolo pasivo unidireccional)';
-                $actionsNotDone[] = 'SAP Service Layer: No se llamó a SAP en esta lectura individual (los Recibos de Producción se transmiten al completar/confirmar la estiba)';
-                $actionsNotDone[] = 'Impresora Zebra: No se envió formato de etiqueta de estiba (se imprime en la estación al finalizar)';
+                $actionsNotDone[] = 'SAP Service Layer: No se llamó a SAP (el recibo de producción se pide aparte, desde Recibos de producción, con la estiba etiquetada)';
+                $actionsNotDone[] = 'Impresora Zebra: No se imprimió etiqueta de estiba (se imprime después de paletizar)';
 
-                $this->debug->recordScanEvent([
+                $this->safely(fn () => $this->debug->recordScanEvent([
                     'device' => $this->reader->code,
                     'raw_input' => $text,
                     'outcome' => 'counted',
@@ -165,7 +166,7 @@ class BoxReaderSession
                         'item_code' => $scan->itemCode,
                         'pallet_closed' => $scan->result->palletClosed,
                     ],
-                ]);
+                ]));
 
                 return new BoxRead(BoxReadOutcome::Counted, $scan->boxCode.' → '.($scan->result->palletCode ?? ''));
             } catch (BoxAlreadyRead $e) {
@@ -182,7 +183,7 @@ class BoxReaderSession
                     'SAP Service Layer: No se ejecutó ninguna llamada externa',
                 ];
 
-                $this->debug->recordScanEvent([
+                $this->safely(fn () => $this->debug->recordScanEvent([
                     'device' => $this->reader->code,
                     'raw_input' => $text,
                     'outcome' => 'duplicate',
@@ -190,7 +191,7 @@ class BoxReaderSession
                     'reason' => $e->getMessage(),
                     'actions_done' => $actionsDone,
                     'actions_not_done' => $actionsNotDone,
-                ]);
+                ]));
 
                 return new BoxRead(BoxReadOutcome::AlreadyRead, $e->getMessage());
             } catch (ReaderNoRead $e) {
@@ -225,14 +226,20 @@ class BoxReaderSession
         Log::warning('Caja no contada por el lector fijo', ['device' => $this->reader->code, 'read' => $shown, 'reason' => $reason]);
 
         $isUrl = str_starts_with(trim($text), 'http://') || str_starts_with(trim($text), 'https://') || str_contains($text, 'tecnoalsa');
+        // What was checked depends on why it was not counted: only a text that is not a box QR skips the box lookup.
+        $isBoxQr = BoxQr::tokenFrom($text) !== null;
         $actionsDone = [
             "Socket TCP: Recibido paquete desde {$this->reader->code} (".strlen($text).' caracteres)',
-            'Parser: Análisis sintáctico completado (no cumple estructura TRZB de caja)',
+            match (true) {
+                $noRead => 'Parser: El lector se activó pero no logró leer la etiqueta (NO_READ)',
+                $isBoxQr => "Validación: QR de caja reconocido, pero la caja no cumplió una regla: {$reason}",
+                default => 'Parser: El texto leído no es un QR de caja (TRZB)',
+            },
             'Auditoría: Registrado evento TraceEvent::ScanRejected en base de datos',
         ];
 
         $actionsNotDone = [
-            "Búsqueda en Base de Datos: Omitida consulta en 'box_labels' porque el texto leído no corresponde al formato de etiqueta de caja",
+            ...($isBoxQr ? [] : ["Búsqueda en Base de Datos: Omitida consulta en 'box_labels' porque el texto leído no es un QR de caja"]),
             'Asignación a Estiba: No se asignó a ninguna estiba',
             'Socket TCP Saliente: No se enviaron comandos de error al lector Datalogic (protocolo unidireccional)',
             'SAP Service Layer: No se ejecutó ninguna llamada a SAP',
@@ -243,7 +250,7 @@ class BoxReaderSession
             $actionsNotDone[] = "Diagnóstico específico: El escáner leyó la URL publicitaria preimpresa en el empaque de la caja ('".Str::limit(trim($text), 50)."') en lugar de la etiqueta de trazabilidad con el código QR TRZB.";
         }
 
-        $this->debug->recordScanEvent([
+        $this->safely(fn () => $this->debug->recordScanEvent([
             'device' => $this->reader->code,
             'raw_input' => $text,
             'outcome' => 'rejected',
@@ -251,9 +258,23 @@ class BoxReaderSession
             'reason' => $reason,
             'actions_done' => $actionsDone,
             'actions_not_done' => $actionsNotDone,
-        ]);
+        ]));
 
         return new BoxRead(BoxReadOutcome::Rejected, $reason);
+    }
+
+    /**
+     * The live debug log (DatalogicDebugService) lives in the cache. It is only a
+     * view of what happened: if writing it fails, the read keeps its outcome and
+     * the reader goes on with the next boxes.
+     */
+    private function safely(\Closure $debug): void
+    {
+        try {
+            $debug();
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo escribir la depuración del lector fijo', ['device' => $this->reader->code, 'error' => Str::limit($e->getMessage(), 200)]);
+        }
     }
 
     private function passing(\Throwable $e): bool

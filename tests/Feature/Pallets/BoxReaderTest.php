@@ -27,6 +27,7 @@ use App\Models\Pallet;
 use App\Models\PalletScanEvent;
 use App\Models\TraceEvent;
 use App\Models\User;
+use App\Services\DatalogicDebugService;
 use App\Services\TraceLogger;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -290,6 +291,57 @@ class BoxReaderTest extends TestCase
         Livewire::actingAs($this->operator)->test('pages::production.station')->assertDontSee('Lectura automática de la línea');
     }
 
+    public function test_a_no_read_from_the_reader_or_by_hand_says_the_reader_fired_but_read_nothing(): void
+    {
+        foreach (['NO_READ', 'NoRead', 'NOREAD', 'no read'] as $text) {
+            $this->travel(1)->seconds();
+            $reads = $this->readerSession()->feed($text."\n");
+            $this->assertSame(BoxReadOutcome::Rejected, $reads[0]->outcome);
+            $this->assertStringContainsString('El lector se activó pero no logró leer la etiqueta', $reads[0]->message);
+        }
+        $this->assertTrue((bool) (TraceEvent::query()->where('event', TraceEventType::ScanRejected->value)->latest('id')->first()?->context['no_read'] ?? false));
+        $this->assertSame(0, $this->counted());
+
+        // The same in the manual field (a PDA that sends its no-read text).
+        Livewire::actingAs($this->operator)->test('pages::production.station')
+            ->call('scanBox', 'NO_READ', 'scan-1')
+            ->assertSet('boxNoRead', true)
+            ->assertSee('El lector no logró leer')
+            ->assertSee('El lector se activó pero no logró leer la etiqueta (NO_READ)')
+            ->call('scanBox', 'TRZB:'.str_repeat('0', 32), 'scan-2')
+            ->assertSet('boxNoRead', false)
+            ->assertSee('Caja no contada');
+    }
+
+    public function test_a_debug_log_that_cannot_be_written_does_not_lose_boxes_nor_stop_the_reader(): void
+    {
+        $session = new BoxReaderSession($this->reader, app(RegisterManualBoxScan::class), app(TraceLogger::class), new BrokenDatalogicDebug);
+
+        $reads = $session->feed($this->box(1)."\n".$this->box(2)."\nNO_READ\n");
+
+        $this->assertSame([BoxReadOutcome::Counted, BoxReadOutcome::Counted, BoxReadOutcome::Rejected], array_map(fn ($r) => $r->outcome, $reads));
+        $this->assertSame(2, $this->counted());
+    }
+
+    public function test_the_debug_log_tells_a_box_qr_that_broke_a_rule_from_a_text_that_is_not_a_box_qr(): void
+    {
+        $debug = app(DatalogicDebugService::class);
+        $debug->clear();
+        $session = $this->readerSession();
+
+        $session->feed($this->box(1)."\n");
+        $this->travel(1)->seconds();
+        $session->feed('TRZB:'.str_repeat('0', 32)."\n");
+        $this->travel(1)->seconds();
+        $session->feed("HOLA\n");
+
+        $all = json_encode($debug->getRecent(10), JSON_UNESCAPED_UNICODE);
+
+        $this->assertStringContainsString('QR de caja reconocido, pero la caja no cumplió una regla', $all);
+        $this->assertStringContainsString('no es un QR de caja (TRZB)', $all);
+        $this->assertStringContainsString('no se consulta a SAP en cada caja', $all);
+    }
+
     private function bytes(string $content): string
     {
         $file = tempnam(sys_get_temp_dir(), 'reader');
@@ -314,26 +366,18 @@ class FlakyBoxScan extends RegisterManualBoxScan
 
         return parent::fromReader($reader, $scanned, $ctx);
     }
+}
 
-    public function test_a_no_read_from_the_reader_or_by_hand_says_the_reader_fired_but_read_nothing(): void
+/** A debug log whose cache is down: every write fails. */
+class BrokenDatalogicDebug extends DatalogicDebugService
+{
+    public function recordTcpChunk(string $deviceCode, string $remote, string $chunk): void
     {
-        foreach (['NO_READ', 'NoRead', 'NOREAD', 'no read'] as $text) {
-            $this->travel(1)->seconds();
-            $reads = $this->readerSession()->feed($text."\n");
-            $this->assertSame(BoxReadOutcome::Rejected, $reads[0]->outcome);
-            $this->assertStringContainsString('El lector se activó pero no logró leer la etiqueta', $reads[0]->message);
-        }
-        $this->assertTrue((bool) (TraceEvent::query()->where('event', TraceEventType::ScanRejected->value)->latest('id')->first()?->context['no_read'] ?? false));
-        $this->assertSame(0, $this->counted());
+        throw new \RuntimeException('cache caída');
+    }
 
-        // The same in the manual field (a PDA that sends its no-read text).
-        Livewire::actingAs($this->operator)->test('pages::production.station')
-            ->call('scanBox', 'NO_READ', 'scan-1')
-            ->assertSet('boxNoRead', true)
-            ->assertSee('El lector no logró leer')
-            ->assertSee('El lector se activó pero no logró leer la etiqueta (NO_READ)')
-            ->call('scanBox', 'TRZB:'.str_repeat('0', 32), 'scan-2')
-            ->assertSet('boxNoRead', false)
-            ->assertSee('Caja no contada');
+    public function recordScanEvent(array $data): void
+    {
+        throw new \RuntimeException('cache caída');
     }
 }

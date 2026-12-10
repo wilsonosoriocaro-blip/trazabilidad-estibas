@@ -143,7 +143,7 @@ new #[Title('Producción')] class extends Component {
     public bool $boxNoRead = false;
 
 
-    public bool $showDatalogicDebug = true;
+    public bool $showDatalogicDebug = false;
 
     public function clearDatalogicDebug(): void
     {
@@ -748,6 +748,7 @@ new #[Title('Producción')] class extends Component {
             @endif
 
             {{-- Panel de Depuración en Vivo Datalogic (Eventos, TCP e Integración) --}}
+            @php($dbgStats = $this->datalogicStats)
             <div class="mt-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-700/80 dark:bg-zinc-900/40">
                 <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-200 dark:border-zinc-700">
                     <div class="flex items-center gap-2">
@@ -757,7 +758,7 @@ new #[Title('Producción')] class extends Component {
                         <div>
                             <div class="font-bold text-sm text-zinc-900 dark:text-white flex items-center gap-2">
                                 <span>Depuración en Vivo Datalogic</span>
-                                <span class="text-xs font-mono font-normal text-zinc-500">(TCP: 192.168.1.200:51236)</span>
+                                <span class="text-xs font-mono font-normal text-zinc-500">(TCP: {{ $dbgStats['last_remote'] ?? 'sin conexión registrada' }})</span>
                             </div>
                             <div class="text-xs text-zinc-500 dark:text-zinc-400">
                                 Diagnóstico detallado: llamadas internas/externas, sockets TCP y motivos de rechazo
@@ -765,7 +766,6 @@ new #[Title('Producción')] class extends Component {
                         </div>
                     </div>
                     <div class="flex items-center gap-2">
-                        @php($dbgStats = $this->datalogicStats)
                         <div class="hidden sm:flex items-center gap-1.5 text-xs">
                             <span class="rounded bg-zinc-200 px-1.5 py-0.5 font-mono dark:bg-zinc-800">{{ $dbgStats['total_reads'] ?? 0 }} leídos</span>
                             <span class="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">{{ $dbgStats['total_counted'] ?? 0 }} contadas</span>

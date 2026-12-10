@@ -46,13 +46,22 @@ En el software del lector (cada marca tiene el suyo):
 
 Para dejar de usar un lector: `php artisan devices:deactivate LEC-L1` y parar su programa en Supervisor. Un lector inactivo no cuenta cajas y el proceso se detiene.
 
-## 4. Alertas
+## 4. Depuración en vivo
+
+La estación muestra el panel "Depuración en vivo Datalogic" debajo de la lectura de la línea. Arranca minimizado; "Expandir" muestra las últimas lecturas con lo que se hizo y lo que no en cada una (paquete TCP, validación del QR, estiba, auditoría) y la IP de la última conexión del lector. "Limpiar" borra ese historial.
+
+- El historial vive en la caché (40 eventos). Es solo para mirar: el conteo real está en `pallet_scan_events` y la bitácora.
+- Si la caché falla, el lector sigue contando. La lectura conserva su resultado y en el log queda un aviso `No se pudo escribir la depuración del lector fijo` o `Lector fijo: no se pudo escribir en la caché`. Lo mismo con el latido del lector.
+- Los mensajes `datalogic.tcp_chunk` y `datalogic.scan_debug` van al log en nivel `debug`. Con `LOG_LEVEL=info` (producción) no se escriben.
+- Por cada caja no se consulta a SAP ni se imprime: la orden se valida con la última sincronización y el recibo de producción se pide aparte.
+
+## 5. Alertas
 
 | Alerta | Cuándo |
 |---|---|
 | El lector de cajas X no está conectado | Estuvo conectado y lleva más de `OPS_HEARTBEAT_MAX_AGE_MINUTES` sin conexión. Un lector registrado que nunca se conectó no alerta |
 | Cajas no contadas por el lector | Alguna lectura del lector fijo no sumó caja en la ventana de `OPS_REJECTED_SCANS_WINDOW` |
 
-## 5. Pruebas
+## 6. Pruebas
 
-`BoxReaderTest` (7): lecturas que llegan en pedazos y con STX/ETX; la misma caja leída dos veces por la línea, y por la línea y a mano en los dos órdenes, cuenta una; `NoRead` y etiquetas desconocidas quedan en la bitácora y alertan; solo un lector fijo activo cuenta; el comando conectado a un lector servidor TCP y esperando a un lector cliente TCP (procesos reales, `tests/Support/fake-box-reader.php`); alerta del lector desconectado. El modo serial no se probó con un equipo real.
+`BoxReaderTest` (15): lecturas que llegan en pedazos y con STX/ETX; la misma caja leída dos veces por la línea, y por la línea y a mano en los dos órdenes, cuenta una; `NoRead` y etiquetas desconocidas quedan en la bitácora y alertan; solo un lector fijo activo cuenta; el comando conectado a un lector servidor TCP y esperando a un lector cliente TCP (procesos reales, `tests/Support/fake-box-reader.php`); alerta del lector desconectado; `NO_READ` en el lector y a mano; con la depuración caída dos cajas en un mismo paquete cuentan las dos y el lector no se detiene; el texto de la depuración distingue un QR de caja que no cumplió una regla de un texto que no es QR de caja. El modo serial no se probó con un equipo real.
