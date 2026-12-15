@@ -413,10 +413,13 @@ class ManagePrintJob
     }
 
     /**
-     * Cancela las etiquetas pendientes de un trabajo.
+     * Cancela las etiquetas pendientes de un trabajo y descarta en la Zebra (~JA) las que
+     * ya se le habían enviado y aún no salen, para que no se impriman con el trabajo siguiente.
      */
     public function cancelJob(BoxLabelPrintJob $job): void
     {
+        $this->zebra->cancelAllInReceiveBuffer($job->printer_ip, $job->printer_port);
+
         $job->status = 'cancelled';
         $job->completed_at = now();
         $job->save();
