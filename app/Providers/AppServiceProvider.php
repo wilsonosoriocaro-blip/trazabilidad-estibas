@@ -15,6 +15,7 @@ use App\Models\Device;
 use App\Models\DiscrepancyCase;
 use App\Models\InventoryTransfer;
 use App\Models\Item;
+use App\Models\Machine;
 use App\Models\Pallet;
 use App\Models\PalletAudit;
 use App\Models\PalletCloseReason;
@@ -132,6 +133,7 @@ class AppServiceProvider extends ServiceProvider
             'pallet_close_reason' => PalletCloseReason::class,
             'box_void_reason' => BoxVoidReason::class,
             'box_void' => BoxVoid::class,
+            'machine' => Machine::class,
         ]);
     }
 

@@ -25,6 +25,7 @@ use App\Models\BoxLabel;
 use App\Models\BoxLabelBatch;
 use App\Models\BoxLabelPrint;
 use App\Models\BoxLabelPrintJob;
+use App\Models\Machine;
 use App\Models\ProductionOrder;
 use App\Services\ZebraPrintService;
 use App\Support\Correlation\CorrelationId;
@@ -32,6 +33,7 @@ use Carbon\CarbonImmutable;
 use Flux\Flux;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
@@ -58,6 +60,9 @@ new #[Title('Etiquetas de caja')] class extends Component {
     public string $productionDate = '';
 
     public string $expirationDate = '';
+
+    /** Machine where the boxes of the next batch are produced; asked for every OF. */
+    public ?int $machineId = null;
 
     /** Lot typed by a supervisor; empty means OF + Julian day. */
     public string $lotCode = '';
@@ -411,7 +416,16 @@ new #[Title('Etiquetas de caja')] class extends Component {
     #[Computed]
     public function order(): ?ProductionOrder
     {
-        return $this->orderId === null ? null : ProductionOrder::query()->with(['item', 'boxLabelBatches.generator:id,name', 'boxLabelBatches.latestPrintJob'])->find($this->orderId);
+        return $this->orderId === null ? null : ProductionOrder::query()->with(['item', 'boxLabelBatches.generator:id,name', 'boxLabelBatches.machine:id,name', 'boxLabelBatches.latestPrintJob'])->find($this->orderId);
+    }
+
+    /**
+     * @return Collection<int, Machine>
+     */
+    #[Computed]
+    public function machines(): Collection
+    {
+        return Machine::query()->active()->ordered()->get(['id', 'name']);
     }
 
     #[Computed]
@@ -509,7 +523,7 @@ new #[Title('Etiquetas de caja')] class extends Component {
             return;
         }
 
-        $this->reset('orderId', 'batchId', 'labels', 'lotCode', 'editingLabel', 'customItemCode', 'customItemDescription', 'customUnitsText', 'customExtraText');
+        $this->reset('orderId', 'batchId', 'machineId', 'labels', 'lotCode', 'editingLabel', 'customItemCode', 'customItemDescription', 'customUnitsText', 'customExtraText');
         unset($this->order, $this->factor, $this->batch);
 
         try {
@@ -790,6 +804,7 @@ new #[Title('Etiquetas de caja')] class extends Component {
     {
         $this->validate([
             'labels' => ['required', 'integer', 'min:1', 'max:3000'],
+            'machineId' => ['required', 'integer', Rule::exists('machines', 'id')->where('active', true)],
             'productionDate' => ['required', 'date_format:Y-m-d'],
             'expirationDate' => ['required', 'date_format:Y-m-d'],
             'lotCode' => ['nullable', 'string', 'max:40'],
@@ -799,6 +814,7 @@ new #[Title('Etiquetas de caja')] class extends Component {
             'customExtraText' => ['nullable', 'string', 'max:140'],
         ], attributes: [
             'labels' => 'cantidad de etiquetas',
+            'machineId' => 'máquina',
             'productionDate' => 'fecha de producción',
             'expirationDate' => 'fecha de vencimiento',
             'lotCode' => 'lote',
@@ -822,6 +838,7 @@ new #[Title('Etiquetas de caja')] class extends Component {
                 customItemDescription: trim($this->customItemDescription) === '' ? null : $this->customItemDescription,
                 extraText: trim($this->customExtraText) === '' ? null : $this->customExtraText,
                 customUnitsText: trim($this->customUnitsText) === '' ? null : $this->customUnitsText,
+                machineId: $this->machineId,
             );
         } catch (BoxLabelRuleViolation $e) {
             Flux::toast(variant: 'danger', text: $e->getMessage());
@@ -1067,6 +1084,17 @@ new #[Title('Etiquetas de caja')] class extends Component {
                 </dl>
 
                 <form wire:submit="requestGenerate" class="flex flex-col gap-4">
+                    {{-- An empty option, not a disabled placeholder: after the OF is looked up the form is morphed
+                         and a disabled placeholder would leave the first machine on show while none is chosen. --}}
+                    <flux:select wire:model="machineId" label="Máquina" required data-test="machine-select">
+                        <flux:select.option value="">Escoge la máquina donde se producen estas cajas</flux:select.option>
+                        @foreach ($this->machines as $machine)
+                            <flux:select.option :value="$machine->id" wire:key="m-{{ $machine->id }}">{{ $machine->name }}</flux:select.option>
+                        @endforeach
+                    </flux:select>
+                    @if ($this->machines->isEmpty())
+                        <flux:callout variant="warning" icon="exclamation-triangle" text="No hay máquinas activas. Un administrador o supervisor debe crearlas en Administración → Máquinas." />
+                    @endif
                     <div class="grid gap-4 sm:grid-cols-3">
                         <flux:input wire:model.live.debounce.400ms="labels" type="number" min="1" max="3000" label="Cantidad de etiquetas (máx 3.000)" required />
                         <flux:input wire:model.live="productionDate" type="date" label="Fecha de producción" required />
@@ -1283,6 +1311,7 @@ new #[Title('Etiquetas de caja')] class extends Component {
                     <flux:table.columns>
                         <flux:table.column>Generadas</flux:table.column>
                         <flux:table.column>Lote</flux:table.column>
+                        <flux:table.column>Máquina</flux:table.column>
                         <flux:table.column>Rango de cajas</flux:table.column>
                         <flux:table.column>Vence</flux:table.column>
                         <flux:table.column align="end">Etiquetas</flux:table.column>
@@ -1296,6 +1325,7 @@ new #[Title('Etiquetas de caja')] class extends Component {
                             <flux:table.row :key="$b->id">
                                 <flux:table.cell class="whitespace-nowrap text-xs tabular-nums">{{ $b->generated_at->timezone($tz)->format('d/m/Y H:i') }}</flux:table.cell>
                                 <flux:table.cell class="font-mono">{{ $b->lot_code }}</flux:table.cell>
+                                <flux:table.cell class="whitespace-nowrap" data-batch-machine>{{ $b->machine?->name ?? 'Sin máquina' }}</flux:table.cell>
                                 @php($range = $ranges->get($b->id))
                                 <flux:table.cell class="whitespace-nowrap font-mono text-sm" data-batch-range>
                                     {{ $range ? '#'.str_pad((string) $range->first, 4, '0', STR_PAD_LEFT).' – #'.str_pad((string) $range->last, 4, '0', STR_PAD_LEFT) : '#'.$b->first_sequence.' - #'.$b->last_sequence }}

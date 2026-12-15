@@ -11,6 +11,7 @@ use App\Models\BoxConversionFactor;
 use App\Models\BoxLabelBatch;
 use App\Models\BoxLabelPrintJob;
 use App\Models\Item;
+use App\Models\Machine;
 use App\Models\User;
 use App\Services\ZebraPrintService;
 use Carbon\CarbonImmutable;
@@ -101,7 +102,7 @@ class PrintJobIsolationTest extends TestCase
     private function printing(string $docNum, int $labels = 5): Testable
     {
         $page = Livewire::actingAs($this->operator)->test('pages::box-labels.index')
-            ->set('docNum', $docNum)->call('consult')->set('labels', $labels)->call('generate')
+            ->set('docNum', $docNum)->call('consult')->set('labels', $labels)->set('machineId', Machine::query()->value('id'))->call('generate')
             ->call('printBatchDirect');
         $this->assertSame('printing', BoxLabelPrintJob::query()->latest('id')->value('status'));
 
@@ -127,7 +128,7 @@ class PrintJobIsolationTest extends TestCase
     {
         $page = $this->printing('33128');
         $first = BoxLabelBatch::query()->sole();
-        $page->set('labels', 2)->call('generate');
+        $page->set('labels', 2)->set('machineId', Machine::query()->value('id'))->call('generate');
         $second = BoxLabelBatch::query()->whereKeyNot($first->id)->sole();
 
         $page->call('printBatchDirect', $second->id);
@@ -143,7 +144,7 @@ class PrintJobIsolationTest extends TestCase
 
         $this->sent = [];
         $page->set('docNum', '33131')->call('consult')->assertHasNoErrors()
-            ->set('labels', 3)->call('generate')->call('printBatchDirect')
+            ->set('labels', 3)->set('machineId', Machine::query()->value('id'))->call('generate')->call('printBatchDirect')
             ->call('processActivePrintJob');
         $this->assertSame(['33131'], array_values(array_unique($this->sent)));
 
@@ -158,7 +159,7 @@ class PrintJobIsolationTest extends TestCase
         $this->inBuffer = 2;
 
         $page = Livewire::actingAs($this->operator)->test('pages::box-labels.index')
-            ->set('docNum', '33131')->call('consult')->set('labels', 3)->call('generate')
+            ->set('docNum', '33131')->call('consult')->set('labels', 3)->set('machineId', Machine::query()->value('id'))->call('generate')
             ->call('printBatchDirect')
             ->assertSet('zebraPendingLabels', 2)
             ->assertSee('La Zebra tiene 2 etiqueta(s) pendientes de un trabajo anterior');

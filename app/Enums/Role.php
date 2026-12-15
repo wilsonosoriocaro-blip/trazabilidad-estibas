@@ -61,10 +61,11 @@ enum Role: string
             ],
             // Sees the discrepancies and enables a new blind count; follows the orders and pallets;
             // generates box labels and may change their lot; keeps the list of reasons
-            // for closing an incomplete pallet.
+            // for closing an incomplete pallet and the list of machines.
             self::ProductionSupervisor => [
                 Permission::DashboardKpis,
                 Permission::CloseReasonsManage,
+                Permission::MachinesManage,
                 Permission::OrdersUnlockTransfers,
                 Permission::BoxLabelsPrint,
                 Permission::BoxLabelsChangeLot,

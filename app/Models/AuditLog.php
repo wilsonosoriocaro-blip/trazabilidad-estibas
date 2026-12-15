@@ -44,6 +44,10 @@ class AuditLog extends Model
         'box_void_reason.updated' => 'Motivo de anulación actualizado',
         'box_void_reason.deactivated' => 'Motivo de anulación desactivado',
         'box_void_reason.activated' => 'Motivo de anulación reactivado',
+        'machine.created' => 'Máquina creada',
+        'machine.updated' => 'Máquina actualizada',
+        'machine.deactivated' => 'Máquina desactivada',
+        'machine.activated' => 'Máquina reactivada',
     ];
 
     /**

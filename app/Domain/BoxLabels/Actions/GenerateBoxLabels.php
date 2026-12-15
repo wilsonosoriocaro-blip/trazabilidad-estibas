@@ -21,6 +21,7 @@ use App\Models\BoxLabel;
 use App\Models\BoxLabelBatch;
 use App\Models\BoxLabelPrint;
 use App\Models\Item;
+use App\Models\Machine;
 use App\Models\ProductionOrder;
 use App\Models\User;
 use App\Services\TraceLogger;
@@ -40,6 +41,10 @@ use Illuminate\Support\Facades\Gate;
  *
  * The batch keeps the exact QR text and ZPL, so what was printed can
  * always be shown again.
+ *
+ * The machine where the boxes are produced is kept on the batch: the QR only
+ * carries the box token, and a read finds the machine through it, like the
+ * order or the lot. The screen asks for it; it must be an active machine.
  */
 class GenerateBoxLabels
 {
@@ -62,8 +67,14 @@ class GenerateBoxLabels
         ?string $customItemDescription = null,
         ?string $extraText = null,
         ?string $customUnitsText = null,
+        ?int $machineId = null,
     ): BoxLabelBatch {
         Gate::forUser($user)->authorize(Permission::BoxLabelsPrint->value);
+
+        $machine = $machineId === null ? null : Machine::query()->find($machineId);
+        if ($machineId !== null && ($machine === null || ! $machine->active)) {
+            throw BoxLabelRuleViolation::machineNotActive();
+        }
 
         if ($productionDate->startOfDay()->greaterThan(today())) {
             throw BoxLabelRuleViolation::futureProductionDate();
@@ -83,7 +94,7 @@ class GenerateBoxLabels
         $extraText = $extraText === null ? null : trim($extraText);
         $customUnitsText = $customUnitsText === null ? null : trim($customUnitsText);
 
-        return DB::transaction(function () use ($user, $productionOrderId, $labels, $productionDate, $expirationDate, $ctx, $lotCode, $restartSequence, $customItemCode, $customItemDescription, $extraText, $customUnitsText): BoxLabelBatch {
+        return DB::transaction(function () use ($user, $productionOrderId, $labels, $productionDate, $expirationDate, $ctx, $lotCode, $restartSequence, $customItemCode, $customItemDescription, $extraText, $customUnitsText, $machine): BoxLabelBatch {
             // The lock serialises batches of one order: box codes continue the lot without gaps or repeats.
             $order = ProductionOrder::query()->lockForUpdate()->findOrFail($productionOrderId);
 
@@ -265,6 +276,7 @@ class GenerateBoxLabels
                 'zpl' => $renderedZpl,
                 'generated_by' => $user->id,
                 'generated_at' => now(),
+                'machine_id' => $machine?->id,
             ])->save();
 
             if ($effectiveItemCode !== $item->code || $effectiveItemDescription !== $item->description || $effectiveExtraText !== null || $hasCustomUnits) {
@@ -318,6 +330,7 @@ class GenerateBoxLabels
                 'labels_before' => $generated,
                 'expiration_date' => $expirationDate->toDateString(),
                 'qr_payload' => $batch->qr_payload,
+                ...($machine === null ? [] : ['machine_id' => $machine->id, 'machine' => $machine->name]),
             ]);
 
             return $batch;

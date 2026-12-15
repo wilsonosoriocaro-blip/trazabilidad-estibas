@@ -16,6 +16,7 @@ use App\Models\BoxLabel;
 use App\Models\BoxLabelBatch;
 use App\Models\BoxLabelPrint;
 use App\Models\Item;
+use App\Models\Machine;
 use App\Models\ProductionOrder;
 use App\Models\TraceEvent;
 use App\Models\User;
@@ -217,7 +218,7 @@ class BoxLabelLotTest extends TestCase
             ->set('labels', 40)
             ->assertSee('Supera lo sugerido por la OF en 6 etiquetas')
             ->set('lotCode', '33128-R2')
-            ->call('generate')
+            ->set('machineId', Machine::query()->value('id'))->call('generate')
             ->assertHasNoErrors();
         $this->assertSame(['33128-R2', 40], [BoxLabelBatch::query()->sole()->lot_code, BoxLabelBatch::query()->sole()->labels]);
         $page->assertSet('lotCode', '');

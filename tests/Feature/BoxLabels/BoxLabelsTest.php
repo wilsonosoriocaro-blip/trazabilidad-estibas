@@ -27,6 +27,7 @@ use App\Models\BoxConversionFactor;
 use App\Models\BoxLabel;
 use App\Models\BoxLabelBatch;
 use App\Models\Item;
+use App\Models\Machine;
 use App\Models\Pallet;
 use App\Models\ProductionOrder;
 use App\Models\TraceEvent;
@@ -433,7 +434,7 @@ class BoxLabelsTest extends TestCase
             ->assertSee('33128293')
             ->assertSet('expirationDate', '2027-10-20')
             ->set('labels', 12)
-            ->call('generate');
+            ->set('machineId', Machine::query()->value('id'))->call('generate');
 
         $batch = BoxLabelBatch::sole();
         $page->assertSee('Imprimir en Zebra (12 etiquetas)')

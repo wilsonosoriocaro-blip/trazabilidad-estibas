@@ -8,6 +8,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::livewire('production', 'pages::production.station')->middleware('can:pallets.operate')->name('production.station');
     Route::livewire('patinaje', 'pages::production.skating')->middleware('can:pallets.skate')->name('production.skating');
 
+    Route::livewire('production/machines', 'pages::production.machines')->middleware('can:pallets.view')->name('production.machines');
+
     Route::livewire('orders', 'pages::orders.index')->middleware('can:orders.view')->name('orders.index');
 
     Route::livewire('box-labels', 'pages::box-labels.index')->middleware('can:box_labels.print')->name('box-labels.index');
