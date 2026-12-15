@@ -81,6 +81,9 @@ new #[Title('Etiquetas de caja')] class extends Component {
 
     public ?array $printerStatus = null;
 
+    /** Labels another job left in the Zebra that would come out before this one. */
+    public ?int $zebraPendingLabels = null;
+
     public bool $editingLabel = false;
 
     public string $customItemCode = '';
@@ -121,6 +124,47 @@ new #[Title('Etiquetas de caja')] class extends Component {
         return $this->activeJobId === null ? null : BoxLabelPrintJob::query()->with('batch')->find($this->activeJobId);
     }
 
+    /**
+     * The job this screen is sending to the Zebra right now. While it runs, no other
+     * order is looked up and no other batch is printed: its labels would keep coming
+     * out under the other order on the screen.
+     */
+    private function runningJob(): ?BoxLabelPrintJob
+    {
+        if ($this->activeJobId === null) {
+            return null;
+        }
+
+        // Read fresh, not through the activeJob computed: that one is kept for the render.
+        return BoxLabelPrintJob::query()->with('batch')->whereKey($this->activeJobId)->where('status', 'printing')->first();
+    }
+
+    private function runningJobMessage(BoxLabelPrintJob $job): string
+    {
+        $ref = $job->batch?->production_order_ref ?? '?';
+
+        return "Hay una impresión en curso de la OF {$ref}, lote {$job->lot_code} ({$job->printed_labels} de {$job->total_labels}). Pausala o cancélala primero.";
+    }
+
+    /**
+     * Discards in the Zebra (~JA) the labels still waiting in its buffer, after the
+     * person saw how many there were and chose to drop them.
+     */
+    public function discardZebraPending(): void
+    {
+        $running = $this->runningJob();
+        if ($running !== null) {
+            Flux::toast(variant: 'warning', text: $this->runningJobMessage($running));
+
+            return;
+        }
+
+        app(ZebraPrintService::class)->cancelAllInReceiveBuffer($this->printerIp, $this->printerPort);
+        $this->zebraPendingLabels = null;
+        $this->checkPrinter();
+        Flux::toast(variant: 'info', text: 'Se descartaron las etiquetas pendientes en la Zebra. Ya puedes imprimir.');
+    }
+
     public function openJobMonitor(int $jobId): void
     {
         $this->activeJobId = $jobId;
@@ -140,6 +184,12 @@ new #[Title('Etiquetas de caja')] class extends Component {
 
         if ($targetBatch === null) {
             Flux::toast(variant: 'danger', text: 'No hay etiquetas ZPL disponibles para imprimir.');
+            return;
+        }
+
+        $running = $this->runningJob();
+        if ($running !== null && $running->box_label_batch_id !== $targetBatch->id) {
+            Flux::toast(variant: 'warning', text: $this->runningJobMessage($running));
             return;
         }
 
@@ -164,6 +214,21 @@ new #[Title('Etiquetas de caja')] class extends Component {
             Flux::toast(variant: 'warning', text: "La impresora está en uso por {$lock['user_name']} (Lote {$lock['lot_code']}, Trabajo #{$lock['job_id']}). No se permiten impresiones concurrentes.");
             return;
         }
+
+        // A job that starts from zero must not come out after labels another job left in the Zebra
+        // (a paused or failed print, another order). They are not discarded without asking: a pallet
+        // label sent to the same printer could be among them.
+        $resumable = BoxLabelPrintJob::query()->where('box_label_batch_id', $targetBatch->id)->whereIn('status', ['printing', 'paused_error'])->exists();
+        if (! $resumable) {
+            $status = app(ZebraPrintService::class)->getPrinterStatus($this->printerIp, $this->printerPort, 2.0, fast: true);
+            $pending = (int) max($status['formats_in_buffer'] ?? 0, $status['labels_remaining'] ?? 0);
+            if (($status['online'] ?? false) && $pending > 0) {
+                $this->zebraPendingLabels = $pending;
+                Flux::toast(variant: 'warning', text: "La Zebra tiene {$pending} etiqueta(s) pendientes de un trabajo anterior. Espera a que salgan o descártalas antes de imprimir.");
+                return;
+            }
+        }
+        $this->zebraPendingLabels = null;
 
         $manageJob = app(ManagePrintJob::class);
         $job = $manageJob->createOrGetJob(Auth::user(), $targetBatch->id, $this->printerIp, $this->printerPort);
@@ -436,6 +501,14 @@ new #[Title('Etiquetas de caja')] class extends Component {
     public function consult(ConsultProductionOrder $consult): void
     {
         $this->validate(['docNum' => ['required', 'string', 'max:20']], attributes: ['docNum' => 'número de OF']);
+
+        $running = $this->runningJob();
+        if ($running !== null) {
+            $this->addError('docNum', $this->runningJobMessage($running));
+
+            return;
+        }
+
         $this->reset('orderId', 'batchId', 'labels', 'lotCode', 'editingLabel', 'customItemCode', 'customItemDescription', 'customUnitsText', 'customExtraText');
         unset($this->order, $this->factor, $this->batch);
 
@@ -863,6 +936,39 @@ new #[Title('Etiquetas de caja')] class extends Component {
 @endphp
 
 <section class="flex w-full flex-col gap-6">
+    {{-- The job being sent to the Zebra stays in sight even with the monitor closed. --}}
+    @php($bannerJob = $this->activeJob)
+    @if ($bannerJob && in_array($bannerJob->status, ['printing', 'paused_error'], true))
+        <div data-test="print-job-banner" @if ($isPrinting) wire:poll.300ms="processActivePrintJob" @endif
+            class="sticky top-0 z-10 flex flex-col gap-2 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between {{ $bannerJob->status === 'printing' ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950' : 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950' }}">
+            <div class="flex items-center gap-2 text-sm text-zinc-800 dark:text-zinc-100">
+                @if ($bannerJob->status === 'printing')
+                    <flux:icon icon="arrow-path" class="size-4 shrink-0 animate-spin text-blue-500" />
+                    <span>Imprimiendo OF <strong class="font-mono">{{ $bannerJob->batch?->production_order_ref ?? '?' }}</strong> · lote <strong class="font-mono">{{ $bannerJob->lot_code }}</strong> · {{ $bannerJob->printed_labels }} de {{ $bannerJob->total_labels }}</span>
+                @else
+                    <flux:icon icon="pause-circle" class="size-4 shrink-0 text-amber-500" />
+                    <span>Impresión detenida de la OF <strong class="font-mono">{{ $bannerJob->batch?->production_order_ref ?? '?' }}</strong> · lote <strong class="font-mono">{{ $bannerJob->lot_code }}</strong> · {{ $bannerJob->printed_labels }} de {{ $bannerJob->total_labels }}</span>
+                @endif
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <flux:button size="sm" variant="filled" icon="eye" wire:click="openJobMonitor({{ $bannerJob->id }})">Ver monitor</flux:button>
+                @if ($bannerJob->status === 'printing')
+                    <flux:button size="sm" variant="ghost" wire:click="pausePrintJob({{ $bannerJob->id }})">Pausar</flux:button>
+                @endif
+                <flux:button size="sm" variant="ghost" wire:click="cancelPrintJob({{ $bannerJob->id }})" wire:confirm="¿Cancelar las etiquetas que faltan de este lote?">Cancelar</flux:button>
+            </div>
+        </div>
+    @endif
+
+    @if ($zebraPendingLabels)
+        <flux:callout data-test="zebra-pending" variant="warning" icon="exclamation-triangle" heading="La Zebra tiene {{ $zebraPendingLabels }} etiqueta(s) pendientes de un trabajo anterior">
+            <flux:callout.text>Si imprimes ahora saldrían antes que las de este lote. Espera a que salgan, o descártalas si no se necesitan.</flux:callout.text>
+            <x-slot name="actions">
+                <flux:button size="sm" wire:click="discardZebraPending" wire:confirm="¿Descartar las etiquetas pendientes en la Zebra?">Descartar pendientes</flux:button>
+                <flux:button size="sm" variant="ghost" wire:click="$set('zebraPendingLabels', null)">Cerrar</flux:button>
+            </x-slot>
+        </flux:callout>
+    @endif
     <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
             <flux:heading size="xl" level="1">Etiquetas de caja</flux:heading>
@@ -1319,11 +1425,11 @@ new #[Title('Etiquetas de caja')] class extends Component {
     <flux:modal name="zebra-print-monitor-modal" class="w-full max-w-lg">
         @php($job = $this->activeJob)
         @if ($job)
-            <div class="flex flex-col gap-4" @if ($isPrinting) wire:poll.300ms="processActivePrintJob" @endif>
+            <div class="flex flex-col gap-4">
                 <div class="flex items-start justify-between">
                     <div>
                         <flux:heading size="lg">Monitor de Impresión Zebra ZT411</flux:heading>
-                        <flux:subheading>Lote: <span class="font-mono font-medium text-zinc-900 dark:text-white">{{ $job->lot_code }}</span> · Orden #{{ $job->production_order_id }}</flux:subheading>
+                        <flux:subheading>Lote: <span class="font-mono font-medium text-zinc-900 dark:text-white">{{ $job->lot_code }}</span> · OF <span class="font-mono font-medium text-zinc-900 dark:text-white">{{ $job->batch?->production_order_ref ?? '?' }}</span></flux:subheading>
                     </div>
                     <div>
                         @if ($job->status === 'completed')
