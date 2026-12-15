@@ -31,6 +31,11 @@ class BoxLabelRuleViolation extends DomainException
         return new self("En SAP la orden {$docNum} tiene otro producto que el que ya tiene estibas aquí. Hay que revisarlo antes de seguir.");
     }
 
+    public static function machineNotActive(): self
+    {
+        return new self('La máquina escogida no existe o está desactivada. Escoge otra de la lista.');
+    }
+
     public static function notConsulted(): self
     {
         return new self('Busca la orden de fabricación antes de generar etiquetas.');

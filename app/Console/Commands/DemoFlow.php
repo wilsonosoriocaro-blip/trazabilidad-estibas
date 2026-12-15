@@ -31,6 +31,7 @@ use App\Models\BoxConversionFactor;
 use App\Models\BoxVoidReason;
 use App\Models\Device;
 use App\Models\Item;
+use App\Models\Machine;
 use App\Models\Pallet;
 use App\Models\PalletCloseReason;
 use App\Models\PalletStandard;
@@ -308,7 +309,9 @@ class DemoFlow extends Command
     private function labels(User $operator, ProductionOrder $order, int $labels, CarbonImmutable $productionDate): void
     {
         $this->tick(30);
-        app(GenerateBoxLabels::class)->handle($operator, $order->id, $labels, $productionDate, null, $this->web($operator));
+        // The demo produces on the first machine of the list, so "Producción por máquina" shows it.
+        $machineId = Machine::query()->active()->ordered()->value('id');
+        app(GenerateBoxLabels::class)->handle($operator, $order->id, $labels, $productionDate, null, $this->web($operator), machineId: $machineId === null ? null : (int) $machineId);
     }
 
     /**

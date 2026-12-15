@@ -28,6 +28,8 @@ enum Permission: string
     case DashboardKpis = 'dashboard.kpis';
     /** Maintains the lists of reasons the station asks for (closing an incomplete pallet, voiding a box). */
     case CloseReasonsManage = 'close_reasons.manage';
+    /** Maintains the list of machines asked for when box labels are generated. */
+    case MachinesManage = 'machines.manage';
     /** Production order board: progress against SAP, refresh from SAP, "ready to close" alert. */
     case OrdersView = 'orders.view';
     /** Let an open order that reached the transfer limit count and transfer pallets to 05 again. */

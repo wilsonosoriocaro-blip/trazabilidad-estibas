@@ -30,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $labels
  * @property string $qr_payload
  * @property string $zpl
+ * @property int|null $machine_id
  * @property int $generated_by
  * @property CarbonImmutable $generated_at
  */
@@ -63,6 +64,16 @@ class BoxLabelBatch extends Model
     public function productionOrder(): BelongsTo
     {
         return $this->belongsTo(ProductionOrder::class);
+    }
+
+    /**
+     * The machine where the boxes of this batch are produced.
+     *
+     * @return BelongsTo<Machine, $this>
+     */
+    public function machine(): BelongsTo
+    {
+        return $this->belongsTo(Machine::class);
     }
 
     /**
